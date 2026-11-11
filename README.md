@@ -1,0 +1,69 @@
+# dsh-gif-gate
+
+看动图前的策略闸门。Host-only，无 UI。
+
+## 为什么
+
+只看动图的第一帧容易漏掉关键变化。插件在读图工具执行前提示模型先读判读策略，不依赖特定工作区的规则或技能。
+
+## 行为
+
+- 监听 `tools/pre-execute`，只看 `read_image` / `read_animation`（可配）、只对 `.gif` / `.webp`
+- 本会话未读策略时拒绝，拒绝理由里附策略文档前 30 行
+- 用 `read` 读过策略文档后，本会话放行
+- 最多拦两次，之后放行 —— 防死锁，也防模型无视两次还卡住
+- 默认策略文档是包内自带的 [`strategy-template.md`](strategy-template.md)（一页检查单），装上就能跑
+- 策略文档不存在时放行，并在启动日志里 warning（fail-open，但不再静默）
+
+## 安装
+
+```sh
+# 本地目录（未发布时）
+dsh plugin --profile <profile> add link:/absolute/path/to/dsh-gif-gate
+
+# GitHub（发布后）
+dsh plugin --profile <profile> add github:nacivageer/dsh-gif-gate
+```
+
+没有 `dsh` CLI 时，用 Plugin Manager 的 `install_bundle` 指向本目录绝对路径。
+
+## 用你自己的策略文档
+
+自带的模板只是示例。复制 `strategy-template.md`，改成你的判读流程，然后二选一：
+
+- 环境变量：`DSH_GIF_STRATEGY=<绝对路径>`
+- profile 的 patch 行：`strategyPath: <绝对路径>`
+
+路径指向任意 `.md`。插件靠**文件名**判断「模型读的是不是这份文档」，所以读一份同名文件也会放行；换了文件名就照新名字匹配。
+
+## 配置
+
+不声明 `Config`，用环境变量或 patch 行覆盖：
+
+| 键 | 默认 |
+|---|---|
+| `strategyPath` / `DSH_GIF_STRATEGY` | 包内 `strategy-template.md` |
+| `tools` | `['read_image', 'read_animation']` |
+
+## 限制
+
+- 只拦已知的看图工具；将来若换工具名需要同步改 `tools`
+- 只覆盖**按文件路径读** `.gif` / `.webp`。贴进聊天框的动图由 `dsh-read-animation` 在附件入库时解成胶片条，不经过 `read_image`，这里拦不到
+- 拦截状态在内存，重启后重置（可接受：每个会话本来就该过一次）
+- 拦的是"读动图"这个动作，不校验模型读完策略后是否真按策略做了
+
+## English
+
+A host-only gate for DeepSeek Harness: the first `read_image` / `read_animation` of a
+`.gif` / `.webp` in a session is denied once, with the opening lines of a strategy
+document in the reason. After the model reads that document, the session is released.
+Two denials at most, then it fails open.
+
+It ships a one-page `strategy-template.md` so it works out of the box; point it at your
+own document with `DSH_GIF_STRATEGY` or `strategyPath`. It only covers reads by file
+path; GIFs pasted into the composer are decoded by `dsh-read-animation` before any tool
+runs and are out of scope.
+
+## License
+
+[MIT](LICENSE) © 2026 72NG
