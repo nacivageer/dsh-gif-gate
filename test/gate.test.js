@@ -2,6 +2,30 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
 import { apply } from '../index.js'
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+test('frame batches leave strategy and denial state untouched', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'gif-gate-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const strategyPath = join(dir, 'strategy.md')
+  const root = join(dir, 'frames')
+  mkdirSync(join(root, 'video'), { recursive: true })
+  mkdirSync(root + '-other')
+  writeFileSync(strategyPath, 'strategy')
+  writeFileSync(strategyPath + '.frames.json', JSON.stringify([root]))
+  const gate = makeGate({ guardStatic: true, strategyPath })
+  for (const name of ['1.png', 'tile.JPG', '2.jpeg']) {
+    const path = join(root, 'video', name)
+    writeFileSync(path, '')
+    assert.deepEqual(await gate.call(readGif('batch', path)), { allowed: true })
+  }
+  for (const path of [join(root + '-other', '1.png'), join(root, 'clip.gif')]) {
+    writeFileSync(path, '')
+    assert.equal((await gate.call(readGif('batch', path))).kind, 'deny')
+  }
+})
 
 const TEMPLATE = fileURLToPath(new URL('../strategy-template.md', import.meta.url))
 

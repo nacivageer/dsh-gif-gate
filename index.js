@@ -12,7 +12,38 @@
  * 行为：本会话第一次（以及第二次）读动图被拒绝，拒绝理由里带策略文档的开头；
  * 模型用 read 读过策略文档后自动放行，本会话后续不再拦。最多拦两次，防死锁。
  */
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
+import { isAbsolute, relative, sep, parse } from 'node:path'
+
+// Optional local list beside the strategy, not in an untrusted image directory.
+function frameRoots(strategyPath) {
+  const file = `${strategyPath}.frames.json`
+  if (!existsSync(file)) return []
+  try {
+    return JSON.parse(readFileSync(file, 'utf8')).map(root => {
+      if (!isAbsolute(root)) throw new Error('expected absolute directory')
+      const dir = realpathSync.native(root)
+      if (dir === parse(dir).root) throw new Error('volume root not allowed')
+      return dir
+    })
+  } catch (error) {
+    console.warn(`[gif-gate] ignoring ${file}: ${error.message}`)
+    return []
+  }
+}
+
+function isFrame(target, roots) {
+  if (!roots.length || !target || !isAbsolute(target) || !/\.(png|jpe?g)$/i.test(target)) return false
+  try {
+    const path = realpathSync.native(target)
+    return roots.some(root => {
+      const rel = relative(root, path)
+      return !isAbsolute(rel) && !rel.startsWith(`..${sep}`) && /\.(png|jpe?g)$/i.test(rel)
+    })
+  } catch {
+    return false
+  }
+}
 import { fileURLToPath } from 'node:url'
 
 const DEFAULT_STRATEGY = fileURLToPath(
@@ -34,6 +65,7 @@ export function apply(ctx, config = {}) {
   // 这是给「识图流程也要强制」的场用的，默认不变以免破坏现有用户。
   const guardStatic =
     config.guardStatic === true || process.env.DSH_GIF_GATE_STATIC === '1'
+  const roots = guardStatic ? frameRoots(strategyPath) : []
   const sessions = new Map()
 
   if (!existsSync(strategyPath)) {
@@ -99,6 +131,7 @@ export function apply(ctx, config = {}) {
       }
 
       if (!guarded.has(exec.name)) return next()
+      if (exec.name === 'read_image' && isFrame(target, roots)) return next()
       // 动图模式按扩展名过滤；guardStatic 不看扩展名——被拦的是 read_image /
       // read_animation 这两个工具本身，任何图片格式（heic、apng、无后缀截图）都在范围内。
       if (!guardStatic && (typeof target !== 'string' || !ANIMATED.test(target))) return next()
