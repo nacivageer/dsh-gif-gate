@@ -14,7 +14,13 @@
 - 最多拦两次，之后放行 —— 防死锁，也防模型无视两次还卡住
 - 默认策略文档是包内自带的 [`strategy-template.md`](strategy-template.md)（一页检查单），装上就能跑
 - 策略文档不存在时放行，并在启动日志里 warning（fail-open，但不再静默）
-- **`guardStatic: true` 时按工具拦、不看扩展名**：凡 `read_image` / `read_animation` 调用都先过闸。它不是为了「顺手把静态图也管上」，而是补一类**按扩展名必然漏掉的例外**——**APNG：文件叫 `.png`，内容是动图**。默认模式按后缀认 `.gif` / `.webp`，APNG 永远漏网，模型会把它当静态图读第一帧就下结论；heic 动图、无后缀截图、大写扩展名同理。代价是所有读图动作都变贵一次。默认 `false`
+- 启用 `guardStatic: true` 后按工具拦截，可覆盖扩展名为 `.png` 的 APNG 和无后缀截图。默认关闭。
+
+### 可选：豁免已抽取的静态帧
+
+启用 `guardStatic` 后，在策略文档路径后追加 `.frames.json`（如 `strategy.md.frames.json`），写入可信抽帧目录的 JSON 数组，例如 `["/data/frames"]`。使用已存在的绝对目录，不能是卷根目录。列表无效时不豁免。
+
+只有 `read_image` 通过绝对路径读取、且解析后的真实路径仍在指定目录内的 PNG/JPG/JPEG 文件可跳过检查。插件不检查图片内容，勿将可能含 APNG 或不可信文件的目录加入名单。
 
 ## 安装
 
@@ -53,7 +59,7 @@ dsh plugin --profile <profile> add github:nacivageer/dsh-gif-gate
 
 - 只拦已知的看图工具；将来若换工具名需要同步改 `tools`
 - 动图模式下只覆盖**按文件路径读** `.gif` / `.webp`。贴进聊天框的动图由 `dsh-read-animation` 在附件入库时解成胶片条，不经过 `read_image`，这里拦不到
-- `guardStatic` 模式下判断依据是**工具**不是扩展名：只要走 `read_image` / `read_animation` 就拦，因此动画 WebP、APNG 也会一起被拦（本来也该拦），副作用是「读图」这个动作变贵了一次
+- 抽帧目录豁免不适用于 `read_animation`，也不适用于 GIF 和 WebP。
 - 拦截状态在内存，重启后重置；状态按 **agent** 计，不是按会话：主会话读过策略后放行，同一会话里新起的**子代理状态是空的**——它第一次读图会被拦一次，并自己读一遍策略。这是有意的（子代理有自己的上下文），但派子代理去读图时会计入这份成本
 - 「读过」的判定是**调用过 `read` 且文件名匹配**，不是读完了：带 `offset` / `limit` 的部分读、以及读取失败（文件不存在或不可读）的调用，同样放行该 agent。判断发生在 `tools/pre-execute`（执行之前），那里只看得到参数，看不到读回来多少
 - 拦的是"读动图"这个动作，不校验模型读完策略后是否真按策略做了
@@ -72,11 +78,10 @@ own document with `DSH_GIF_STRATEGY` or `strategyPath`. It only covers reads by 
 path; GIFs pasted into the composer are decoded by `dsh-read-animation` before any tool
 runs and are out of scope.
 
-With `guardStatic: true` (off by default) the gate stops filtering by extension: every
-`read_image` / `read_animation` call is gated. The point is not to sweep in static images for
-their own sake — it closes an exception an extension filter can never catch: **APNG, a
-`.png` that is really an animation**. Static images, heic and extension-less screenshots are
-covered as a side effect.
+With `guardStatic: true` (off by default), the gate also covers APNG and extensionless images.
+To exempt extracted frames, put a JSON array of absolute, trusted directory paths in
+`<strategyPath>.frames.json`. Only `read_image` calls with absolute PNG/JPEG paths that
+resolve inside these directories are exempt. Keep APNG out of them: content is not inspected.
 
 Gate state is per **agent**, not per session: a subagent starts unread, is denied once on its
 own first image read, and reads the document itself. That is deliberate — a subagent has its

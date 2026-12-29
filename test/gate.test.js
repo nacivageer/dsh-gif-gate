@@ -2,7 +2,17 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
 import { apply } from '../index.js'
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, readdirSync } from 'node:fs'
+
+test('public documentation excludes local paths, session identifiers and private attribution', () => {
+  const root = new URL('../', import.meta.url)
+  const docs = readdirSync(new URL('docs/', root)).filter(n => n.endsWith('.md'))
+  const files = ['README.md', 'strategy-template.md', 'index.js', ...docs.map(n => `docs/${n}`)]
+  for (const file of files) {
+    const text = readFileSync(new URL(file, root), 'utf8')
+    assert.doesNotMatch(text, /session-[\da-f]{8}|\b[a-z]:[\\/]|\/(?:home|Users)\/|(?:用户|作者|维护者)说[：:]|(?:应|按)\S{1,8}的私人要求/iu, file)
+  }
+})
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
